@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1565c0">
+<title>NFC Tool</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:sans-serif}
+body{background:#f2f4f8;color:#222}
+header{background:#1565c0;color:#fff;padding:16px;font-size:20px;font-weight:bold}
+nav{display:flex;background:#fff;border-bottom:1px solid #ddd}
+nav button{flex:1;padding:14px;border:0;background:none;font-size:15px;border-bottom:3px solid transparent}
+nav button.active{color:#1565c0;border-bottom-color:#1565c0;font-weight:bold}
+.tab{display:none;padding:16px}
+.tab.active{display:block}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px #0002}
+label{display:block;margin:10px 0 4px;font-size:14px;color:#555}
+input,select,textarea{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:16px}
+.btn{width:100%;padding:14px;margin-top:14px;border:0;border-radius:10px;background:#1565c0;color:#fff;font-size:16px;font-weight:bold}
+.btn.red{background:#c62828}
+#status{padding:12px;border-radius:8px;background:#e3f2fd;margin:12px 16px;font-size:14px}
+#status.ok{background:#e8f5e9}
+#status.err{background:#ffebee}
+.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee;font-size:14px}
+.row b{color:#555}
+</style>
+</head>
+<body>
+<header>📡 NFC Tool</header>
+<nav>
+<button class="active" data-tab="read">Read</button>
+<button data-tab="write">Write</button>
+<button data-tab="other">Other</button>
+</nav>
+<div id="status">தயார். Tab ஐத் தேர்ந்தெடுங்கள்.</div>
+
+<!-- READ -->
+<div class="tab active" id="read">
+<div class="card">
+<button class="btn" id="readBtn">Read (படி)</button>
+</div>
+<div class="card" id="readResult" style="display:none"></div>
+</div>
+
+<!-- WRITE -->
+<div class="tab" id="write">
+<div class="card">
+<label>Record வகை</label>
+<select id="type">
+<option value="url">URL / Link</option>
+<option value="text">Text</option>
+<option value="phone">Phone number</option>
+<option value="email">Email</option>
+<option value="sms">SMS</option>
+<option value="wifi">WiFi (text ஆக)</option>
+<option value="vcard">Contact (vCard)</option>
+</select>
+<div id="fields"></div>
+<button class="btn" id="writeBtn">Write (எழுது)</button>
+</div>
+</div>
+
+<!-- OTHER -->
+<div class="tab" id="other">
+<div class="card">
+<button class="btn red" id="eraseBtn">Erase tag (அழி)</button>
+<button class="btn red" id="lockBtn">Make read-only (Lock)</button>
+<p style="margin-top:12px;font-size:13px;color:#777">எச்சரிக்கை: Lock செய்தால் பிறகு மாற்ற முடியாது.</p>
+</div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const status=(m,c='')=>{const s=$('status');s.textContent=m;s.className=c};
+
+if(!('NDEFReader' in window)){
+  status('இந்த browser இல் Web NFC இல்லை. Android Chrome (HTTPS) பயன்படுத்துங்கள்.','err');
+}
+
+// Tabs
+document.querySelectorAll('nav button').forEach(b=>{
+  b.onclick=()=>{
+    document.querySelectorAll('nav button,.tab').forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    $(b.dataset.tab).classList.add('active');
+  };
+});
+
+// Write form fields
+const forms={
+  url:[['u','URL','https://']],
+  text:[['t','Text','']],
+  phone:[['p','Phone number','+94']],
+  email:[['e','Email address',''],['s','Subject',''],['b','Body','']],
+  sms:[['n','Number','+94'],['m','Message','']],
+  wifi:[['ss','WiFi name',''],['pw','Password','']],
+  vcard:[['n','Name',''],['ph','Phone','+94'],['em','Email',''],['org','Company',''],['ur','Website','https://']]
+};
+function drawFields(){
+  const f=forms[$('type').value];
+  $('fields').innerHTML=f.map(([id,l,v])=>`<label>${l}</label><input id="f_${id}" value="${v}">`).join('');
+}
+$('type').onchange=drawFields;
+drawFields();
+const val=id=>$('f_'+id)?$('f_'+id).value.trim():'';
+
+function buildRecords(){
+  switch($('type').value){
+    case 'url': return [{recordType:'url',data:val('u')}];
+    case 'text': return [{recordType:'text',data:val('t')}];
+    case 'phone': return [{recordType:'url',data:'tel:'+val('p')}];
+    case 'email': return [{recordType:'url',data:'mailto:'+val('e')+'?subject='+encodeURIComponent(val('s'))+'&body='+encodeURIComponent(val('b'))}];
+    case 'sms': return [{recordType:'url',data:'sms:'+val('n')+'?body='+encodeURIComponent(val('m'))}];
+    case 'wifi': return [{recordType:'text',data:'WIFI:T:WPA;S:'+val('ss')+';P:'+val('pw')+';;'}];
+    case 'vcard':{
+      const v=`BEGIN:VCARD\nVERSION:3.0\nFN:${val('n')}\nTEL:${val('ph')}\nEMAIL:${val('em')}\nORG:${val('org')}\nURL:${val('ur')}\nEND:VCARD`;
+      return [{recordType:'mime',mediaType:'text/vcard',data:new TextEncoder().encode(v)}];
+    }
+  }
+}
+
+// WRITE
+$('writeBtn').onclick=async()=>{
+  try{
+    const ndef=new NDEFReader();
+    status('அட்டையை போனின் பின்புறம் வையுங்கள்...');
+    await ndef.write({records:buildRecords()});
+    status('✅ எழுதப்பட்டது!','ok');
+  }catch(e){status('❌ '+e.message,'err')}
+};
+
+// READ
+$('readBtn').onclick=async()=>{
+  try{
+    const ndef=new NDEFReader();
+    await ndef.scan();
+    status('அட்டையை வையுங்கள்...');
+    ndef.onreadingerror=()=>status('❌ படிக்க முடியவில்லை','err');
+    ndef.onreading=e=>{
+      let h=`<div class="row"><b>Serial</b><span>${e.serialNumber||'-'}</span></div>`;
+      const dec=new TextDecoder();
+      e.message.records.forEach((r,i)=>{
+        let d='';
+        try{d=dec.decode(r.data)}catch(_){d='(binary)'}
+        h+=`<div class="row"><b>Record ${i+1}</b><span>${r.recordType}</span></div>`;
+        h+=`<div class="row"><b>Data</b><span style="word-break:break-all">${d}</span></div>`;
+      });
+      if(!e.message.records.length)h+='<p>அட்டை காலியாக உள்ளது.</p>';
+      $('readResult').innerHTML=h;
+      $('readResult').style.display='block';
+      status('✅ படிக்கப்பட்டது','ok');
+    };
+  }catch(e){status('❌ '+e.message,'err')}
+};
+
+// ERASE
+$('eraseBtn').onclick=async()=>{
+  try{
+    const ndef=new NDEFReader();
+    status('அழிக்க அட்டையை வையுங்கள்...');
+    await ndef.write({records:[{recordType:'empty'}]});
+    status('✅ அழிக்கப்பட்டது','ok');
+  }catch(e){status('❌ '+e.message,'err')}
+};
+
+// LOCK
+$('lockBtn').onclick=async()=>{
+  if(!confirm('Lock செய்தால் மீண்டும் மாற்ற முடியாது. தொடரவா?'))return;
+  try{
+    const ndef=new NDEFReader();
+    status('Lock செய்ய அட்டையை வையுங்கள்...');
+    await ndef.makeReadOnly();
+    status('🔒 Lock செய்யப்பட்டது','ok');
+  }catch(e){status('❌ '+e.message,'err')}
+};
+</script>
+</body>
+</html>
